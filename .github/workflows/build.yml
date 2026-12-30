@@ -29,7 +29,7 @@ jobs:
               private var policy: Any? = null""")
           sub(S, "                TX_STATUS ->", """                20 -> { boost = data.readFloat(); fxEcho = data.readFloat(); fxCrush = data.readFloat(); reply?.writeInt(0) }
                           TX_STATUS ->""")
-          sub(S, "                var s = acc[i].toInt() + rnd.nextInt(7) - 3", """                env = maxOf(kotlin.math.abs(acc[i].toFloat()), env * 0.999f)
+          sub(S, "                var s = acc[i].toInt() + rnd.nextInt(7) - 3", """                env = maxOf(kotlin.math.abs(acc[i]), env * 0.999f)
                           val x = if (env < 300f) 0f else acc[i] * boost
                           val sharp = x - prev * 0.9f * fxCrush
                           prev = x
@@ -42,8 +42,8 @@ jobs:
                               at[k] = (at[k] + 1) % room.size
                           }
                           val z = (sharp + wet * 0.5f * fxEcho) / 32768f * (1f + fxCrush * 80f)
-                          val out = if (fxCrush > 0f) z.coerceIn(-1f, 1f) else kotlin.math.tanh(z)
-                          var s = (out * 32767).toInt() + rnd.nextInt(7) - 3""")
+                          val lim = if (fxCrush > 0f) z.coerceIn(-1f, 1f) else kotlin.math.tanh(z)
+                          var s = (lim * 32767).toInt() + rnd.nextInt(7) - 3""")
           sub("Engine.kt", "    fun setGains(", """    fun setFx(boost: Int, echo: Int, crush: Int) {
                   io.execute { runCatching { if (binder != null) call(20, { it.writeFloat(boost / 100f); it.writeFloat(echo / 100f); it.writeFloat(crush / 100f) }) { it.readInt() } } }
               }
