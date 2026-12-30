@@ -33,6 +33,9 @@ jobs:
               private var hpx = 0f
               private var hpPrev = 0f
               private var mp = 0f
+              private val rooms = intArrayOf(43, 67, 97, 251).map { FloatArray(SR * it / 500) }
+              private var gEnv = 0f
+              private val at = IntArray(4)
               private var lp1 = 0f
               private var lp2 = 0f
 
@@ -70,6 +73,15 @@ jobs:
                           env = maxOf(kotlin.math.abs(acc[i]), env * 0.9995f)
                           gate += ((if (env < 500f + 900f * ws) 0f else 1f) - gate) * 0.004f
                           var x = acc[i] * gate
+                          if (p.getOrElse(14) { 0f } > 0f) {
+                              val mag = kotlin.math.abs(acc[i].toFloat())
+                              val ms = if (mag > gEnv) p[15] else p[16]
+                              gEnv += (mag - gEnv) * minOf(1f, 1000f / (ms * SR))
+                              val d = p[17] - 20f * kotlin.math.log10(gEnv / 32768f + 0.000001f)
+                              val knee = p[19] * 12f + 0.01f
+                              val under = if (d <= -knee / 2f) 0f else if (d < knee / 2f) (d + knee / 2f) * (d + knee / 2f) / (2f * knee) else d
+                              x *= Math.pow(10.0, maxOf(-80f, -under * (p[18] - 1f)) / 20.0).toFloat()
+                          }
                           ring[wp] = x
                           if (p[3] != 1f) {
                               ph += (1f - p[3]) / 960f
@@ -108,6 +120,20 @@ jobs:
                           lp1 += 0.32f * (lim - lp1)
                           lp2 += 0.32f * (lp1 - lp2)
                           lim += (lp2 - lim) * ws
+                          val echo = p.getOrElse(13) { 0f }
+                          if (echo > 0f) {
+                              var wet = 0f
+                              for (k in 0..3) {
+                                  val room = rooms[k]
+                                  val len = maxOf(1, (room.size * p[20] / 2f).toInt())
+                                  if (at[k] >= len) at[k] = 0
+                                  val old = room[at[k]]
+                                  wet += old
+                                  room[at[k]] = lim * 0.25f + old * p[21]
+                                  at[k] = (at[k] + 1) % len
+                              }
+                              lim = (lim + wet * echo).coerceIn(-1f, 1f)
+                          }
                           var s = (lim * 32767).toInt() + rnd.nextInt(7) - 3""")
           sub("Engine.kt", "    fun setGains(", """    fun setFx(p: FloatArray) {
                   io.execute { runCatching { if (binder != null) call(20, { it.writeFloatArray(p) }) { it.readInt() } } }
@@ -132,10 +158,20 @@ jobs:
               }
 
               private fun pushFx() {
-                  val p = FloatArray(13)
-                  p[12] = fx("whistle", 0) / 100f
+                  val p = FloatArray(22)
+                  p[13] = if (fx("revon", 0) == 1) fx("echo2", 0) / 100f else 0f
+                  p[14] = fx("gate", 0).toFloat()
+                  p[15] = fx("atk", 4) + 1f
+                  p[16] = fx("rel", 99) + 1f
+                  p[17] = fx("thr", 20) - 60f
+                  p[18] = fx("slope", 9) + 1f
+                  p[19] = fx("soft", 100) / 100f
+                  val room = fx("room", 3)
+                  p[20] = floatArrayOf(0.9f, 1.3f, 0.5f, 1.6f, 2f, 0.4f)[room]
+                  p[21] = floatArrayOf(0.75f, 0.7f, 0.5f, 0.85f, 0.8f, 0.35f)[room]
                   p[0] = fx("boost", 100) / 100f
                   p[1] = fx("dark", 0) / 100f
+                  p[12] = fx("whistle", 0) / 100f
                   p[2] = fx("crush", 0) / 100f
                   p[3] = fx("pitch", 100) / 100f
                   p[4] = Math.pow(10.0, (fx("level", 24) - 24) / 20.0).toFloat()
@@ -193,6 +229,130 @@ jobs:
                   pushFx()
               }
 
+              private var panel: View? = null
+
+              private fun showPanel() {
+                  if (!Settings.canDrawOverlays(this)) {
+                      startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + packageName)))
+                      return
+                  }
+                  if (panel != null) return
+                  val wm = applicationContext.getSystemService(WINDOW_SERVICE) as android.view.WindowManager
+                  val lp = android.view.WindowManager.LayoutParams(
+                      dp(300), -2,
+                      android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                      android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                      android.graphics.PixelFormat.TRANSLUCENT)
+                  val root = LinearLayout(this)
+                  root.orientation = LinearLayout.VERTICAL
+                  root.background = Ui.rounded(Ui.SURFACE2, dpf(12))
+                  val head = LinearLayout(this)
+                  val title = Ui.label(this, "صنع بواسطة F_16", 14f, Ui.TEXT, true)
+                  title.setPadding(dp(12), dp(10), dp(12), dp(10))
+                  head.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+                  val body = FrameLayout(this)
+                  fun key(name: String, onTap: () -> Unit) = Ui.label(this, name, 13f, Ui.TEXT, true).apply {
+                      gravity = Gravity.CENTER
+                      setPadding(dp(10), dp(9), dp(10), dp(9))
+                      background = Ui.rounded(Ui.SURFACE2, dpf(8))
+                      setOnClickListener { onTap() }
+                  }
+                  head.addView(key("—") { body.visibility = if (body.visibility == View.VISIBLE) View.GONE else View.VISIBLE })
+                  head.addView(key("✕") { wm.removeView(root); panel = null })
+                  var sx = 0f
+                  var sy = 0f
+                  title.setOnTouchListener { _, e ->
+                      if (e.action == android.view.MotionEvent.ACTION_DOWN) {
+                          sx = e.rawX - lp.x
+                          sy = e.rawY - lp.y
+                      } else if (e.action == android.view.MotionEvent.ACTION_MOVE) {
+                          lp.x = (e.rawX - sx).toInt()
+                          lp.y = (e.rawY - sy).toInt()
+                          wm.updateViewLayout(root, lp)
+                      }
+                      true
+                  }
+                  val pic = java.io.File(filesDir, "panelbg")
+                  if (pic.exists()) {
+                      val img = ImageView(this)
+                      img.scaleType = ImageView.ScaleType.CENTER_CROP
+                      val o = android.graphics.BitmapFactory.Options()
+                      o.inSampleSize = 2
+                      img.setImageBitmap(android.graphics.BitmapFactory.decodeFile(pic.path, o))
+                                            root.addView(img, LinearLayout.LayoutParams(-1, dp(150)))
+                  }
+                  val col = LinearLayout(this)
+                  col.orientation = LinearLayout.VERTICAL
+                  col.setPadding(dp(8), dp(8), dp(8), dp(8))
+                  fun row(vararg items: Pair<String, () -> Unit>) {
+                      val r = LinearLayout(this)
+                      for (i in items) r.addView(key(i.first, i.second), LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(4) })
+                      col.addView(r, lpMW(6))
+                  }
+                  row("طبيعي" to { preset(100, 100, 0, IntArray(7)) },
+                      "بنت" to { preset(135, 120, 0, intArrayOf(-6, -3, 0, 0, 2, 3, 2)) },
+                      "طفل" to { preset(155, 120, 0, intArrayOf(-8, -4, 0, 1, 2, 3, 1)) })
+                  row("ضخم" to { preset(70, 180, 15, intArrayOf(8, 7, 3, 0, 1, 1, -2)) },
+                      "غامض" to { preset(78, 180, 15, intArrayOf(4, 5, 0, -3, 1, 3, -4), 35) })
+                  col.addView(slide("تضخيم", "boost", 100, 8000))
+                  col.addView(slide("طمر الكارت", "crush", 0, 200))
+                  col.addView(slide("منع الصفير", "whistle", 0, 100))
+                  fun section(name: String) = col.addView(Ui.label(this, name, 13f, Ui.MUTED, true), lpMW(14))
+                  fun box(color: Int) = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(dp(10), dp(8), dp(10), dp(8))
+                      background = Ui.rounded(color, dpf(10))
+                      col.addView(this, lpMW(10))
+                  }
+                  fun knob(into: LinearLayout, name: String, key: String, def: Int, max: Int, show: (Int) -> String) {
+                      val t = Ui.label(this, "", 12f, Color.BLACK, true)
+                      into.addView(t, lpMW(6))
+                      into.addView(bar(key, def, max) { v -> t.text = name + "  " + show(v) }, lpMW(2))
+                  }
+                  fun toggle(into: LinearLayout, name: String, key: String) {
+                      val c = android.widget.CheckBox(this)
+                      c.text = name
+                      c.setTextColor(Color.BLACK)
+                      c.isChecked = fx(key, 0) == 1
+                      c.setOnCheckedChangeListener { _, on -> setFx(key, if (on) 1 else 0) }
+                      into.addView(c)
+                  }
+                  val gate = box(Color.rgb(200, 185, 80))
+                  toggle(gate, "Expander / NoiseGate", "gate")
+                  knob(gate, "Attack", "atk", 4, 99) { "" + (it + 1) + " ms" }
+                  knob(gate, "Release", "rel", 99, 99) { "" + (it + 1) + " ms" }
+                  knob(gate, "Threshold", "thr", 20, 60) { "" + (it - 60) + " dB" }
+                  knob(gate, "Slope", "slope", 9, 99) { "" + (it + 1) }
+                  knob(gate, "Softness", "soft", 100, 100) { "" + it + "%" }
+                  val rev = box(Color.WHITE)
+                  toggle(rev, "Enable Audio Effects", "revon")
+                  val names = arrayOf("Church", "Concert Hall", "Garage", "Haunted Cavern", "Indoor Arena", "Jazz Club")
+                  val chosen = Ui.label(this, "Active Preset: " + names[fx("room", 3)], 13f, Color.BLACK, true)
+                  rev.addView(chosen)
+                  for (n in names.indices) {
+                      val item = Ui.label(this, names[n], 13f, Color.BLACK, false)
+                      item.setPadding(dp(8), dp(6), dp(8), dp(6))
+                      item.setOnClickListener {
+                          setFx("room", n)
+                          chosen.text = "Active Preset: " + names[n]
+                      }
+                      rev.addView(item)
+                  }
+                  knob(rev, "Effects Amount", "echo2", 0, 100) { "" + it }
+                  section("قسم الكرت الوهمي")
+                  row("طمر بي سي" to { preset(100, 8000, 200, intArrayOf(-6, -4, 0, 6, 10, 12, 8)) },
+                      "كرت فضي" to { preset(100, 3000, 130, intArrayOf(-12, -8, -2, 4, 9, 12, 10)) })
+                  row("كرت أصلي" to { preset(100, 1500, 90, intArrayOf(4, 5, 1, 2, 4, 5, 2)) },
+                      "بدون صفير" to { preset(100, 400, 70, intArrayOf(-3, -1, 2, 3, 1, -6, -12), 0, 100) })
+                  val scroll = ScrollView(this)
+                  scroll.addView(col)
+                  body.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+                  root.addView(head, 0)
+                  root.addView(body, LinearLayout.LayoutParams(-1, dp(320)))
+                  wm.addView(root, lp)
+                  panel = root
+              }
+
               private fun eqCard(): View {
                   redraw.clear()
                   val bands = LinearLayout(this)
@@ -201,51 +361,4 @@ jobs:
                   val names = arrayOf("125", "250", "500", "1k", "2k", "4k", "8k")
                   for (b in 0..6) bands.addView(column(names[b], "b" + b, 12, 24, 12), LinearLayout.LayoutParams(0, -2, 1f))
                   bands.addView(column("Level", "level", 24, 36, 24), LinearLayout.LayoutParams(0, -2, 1f))
-                  val flat = IntArray(7)
-                  val loud = LinearLayout(this)
-                  val voices = LinearLayout(this)
-                  val cards = LinearLayout(this)
-                  val rp = LinearLayout(this)
-                  fun button(row: LinearLayout, name: String, onTap: () -> Unit) {
-                      val t = Ui.label(this, name, 13f, Ui.TEXT, true)
-                      t.gravity = Gravity.CENTER
-                      t.setPadding(0, dp(10), 0, dp(10))
-                      t.background = Ui.rounded(Ui.SURFACE2, dpf(10))
-                      t.setOnClickListener { onTap() }
-                      row.addView(t, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(4) })
-                  }
-                  button(loud, "طمر حلو") { preset(100, 400, 45, intArrayOf(-4, -3, -1, 2, 4, 4, 2)) }
-                  button(loud, "طمر دافي") { preset(100, 350, 40, intArrayOf(2, 4, 1, 0, 2, 2, 0)) }
-                  button(loud, "طمر راديو") { preset(100, 500, 60, intArrayOf(-12, -6, 2, 6, 6, 0, -8)) }
-                  button(loud, "طمر قوي") { preset(100, 8000, 100, intArrayOf(-12, -8, 0, 4, 8, 12, 8)) }
-                  button(voices, "طبيعي") { preset(100, 100, 0, flat) }
-                  button(voices, "بنت") { preset(135, 120, 0, intArrayOf(-6, -3, 0, 0, 2, 3, 2)) }
-                  button(voices, "طفل") { preset(155, 120, 0, intArrayOf(-8, -4, 0, 1, 2, 3, 1)) }
-                  button(voices, "فخم") { preset(85, 130, 0, intArrayOf(4, 5, 1, -1, 1, 2, 0)) }
-                  button(voices, "وحش") { preset(70, 150, 20, intArrayOf(6, 6, 2, 0, -2, -3, -4)) }
-                  button(cards, "طمر بي سي") { preset(100, 8000, 200, intArrayOf(-6, -4, 0, 6, 10, 12, 8)) }
-                  button(cards, "كرت فضي") { preset(100, 3000, 130, intArrayOf(-12, -8, -2, 4, 9, 12, 10)) }
-                  button(cards, "كرت أصلي") { preset(100, 1500, 90, intArrayOf(4, 5, 1, 2, 4, 5, 2)) }
-                  button(cards, "ارتجاجي") { preset(75, 8000, 100, intArrayOf(12, 12, 6, 0, 2, 6, 10)) }
-                  button(rp, "بدون صفير") { preset(100, 400, 70, intArrayOf(-3, -1, 2, 3, 1, -6, -12), 0, 100) }
-                  button(rp, "صوت ضخم") { preset(70, 180, 15, intArrayOf(8, 7, 3, 0, 1, 1, -2)) }
-                  button(rp, "صوت غامض") { preset(78, 180, 15, intArrayOf(4, 5, 0, -3, 1, 3, -4), 35) }
-                  button(rp, "ضخم مطمر") { preset(72, 3000, 90, intArrayOf(8, 8, 3, 1, 5, 7, 3)) }
-                  return card(
-                      sectionTitle("Equalizer"),
-                      bands.apply { layoutParams = lpMW(12) },
-                      loud.apply { layoutParams = lpMW(14) },
-                      voices.apply { layoutParams = lpMW(8) },
-                      cards.apply { layoutParams = lpMW(8) },
-                      rp.apply { layoutParams = lpMW(8) },
-                      slide("تضخيم", "boost", 100, 8000),
-                      slide("طمر الكارت", "crush", 0, 200),
-                      slide("غموض", "dark", 0, 100),
-                      slide("منع الصفير", "whistle", 0, 100)
-                  )
-              }
-
-              private fun pollStatus""")
-      - run: ./gradlew assembleDebug --no-daemon
-      - uses: actions/upload-artifact@v4
-        with: { name: apk, path: app/build/outputs/apk/debug/app-debug.apk }
+                
