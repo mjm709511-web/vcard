@@ -20,29 +20,32 @@ jobs:
 
           S, M = "ShellService.kt", "MainActivity.kt"
           sub(S, "    private var policy: Any? = null", """    @Volatile private var boost = 8f
-              @Volatile private var fxEcho = 0.5f
+              @Volatile private var fxEcho = 0f
               @Volatile private var fxCrush = 0.7f
               private var env = 0f
               private var prev = 0f
+              private var low = 0f
               private val rooms = intArrayOf(43, 67, 97, 251).map { FloatArray(SR * it / 1000) }
               private val at = IntArray(4)
               private var policy: Any? = null""")
           sub(S, "                TX_STATUS ->", """                20 -> { boost = data.readFloat(); fxEcho = data.readFloat(); fxCrush = data.readFloat(); reply?.writeInt(0) }
                           TX_STATUS ->""")
           sub(S, "                var s = acc[i].toInt() + rnd.nextInt(7) - 3", """                env = maxOf(kotlin.math.abs(acc[i]), env * 0.999f)
-                          val x = if (env < 300f) 0f else acc[i] * boost
-                          val sharp = x - prev * 0.9f * fxCrush
+                          val comp = if (env < 300f) 0f else minOf(6000f / env, 8f)
+                          val x = acc[i] * comp * boost
+                          low += 0.035f * (x - low)
+                          val card = x + low * 2.5f * fxCrush + (x - prev) * 1.5f * fxCrush
                           prev = x
                           var wet = 0f
                           for (k in 0..3) {
                               val room = rooms[k]
                               val old = room[at[k]]
                               wet += old
-                              room[at[k]] = (sharp + old * (fxEcho * 0.85f)).coerceIn(-65536f, 65536f)
+                              room[at[k]] = (card + old * (fxEcho * 0.85f)).coerceIn(-65536f, 65536f)
                               at[k] = (at[k] + 1) % room.size
                           }
-                          val z = (sharp + wet * 0.5f * fxEcho) / 32768f * (1f + fxCrush * 80f)
-                          val lim = if (fxCrush > 0f) z.coerceIn(-1f, 1f) else kotlin.math.tanh(z)
+                          val z = (card + wet * 0.5f * fxEcho) / 32768f * (1f + fxCrush * 6f)
+                          val lim = kotlin.math.tanh(z)
                           var s = (lim * 32767).toInt() + rnd.nextInt(7) - 3""")
           sub("Engine.kt", "    fun setGains(", """    fun setFx(boost: Int, echo: Int, crush: Int) {
                   io.execute { runCatching { if (binder != null) call(20, { it.writeFloat(boost / 100f); it.writeFloat(echo / 100f); it.writeFloat(crush / 100f) }) { it.readInt() } } }
@@ -50,8 +53,8 @@ jobs:
 
               fun setGains(""")
           sub(M, '            sliderRow("Memes", ', """            sliderRow("تضخيم", fx("boost3", 800), 8000) { v -> setFx("boost3", v) },
-                      sliderRow("طمر", fx("crush", 70), 100) { v -> setFx("crush", v) },
-                      sliderRow("صدى", fx("echo3", 50), 100) { v -> setFx("echo3", v) },
+                      sliderRow("طمر الكارت", fx("crush", 70), 100) { v -> setFx("crush", v) },
+                      sliderRow("صدى", fx("echo4", 0), 100) { v -> setFx("echo4", v) },
                       sliderRow("Memes", """)
           sub(M, "            refreshLive()\n        }\n    }\n\n    private fun pollStatus", """            pushFx()
                       refreshLive()
@@ -60,7 +63,7 @@ jobs:
 
               private fun fx(key: String, def: Int) = getSharedPreferences("fx", MODE_PRIVATE).getInt(key, def)
 
-              private fun pushFx() = Engine.setFx(fx("boost3", 800), fx("echo3", 50), fx("crush", 70))
+              private fun pushFx() = Engine.setFx(fx("boost3", 800), fx("echo4", 0), fx("crush", 70))
 
               private fun setFx(key: String, v: Int) {
                   getSharedPreferences("fx", MODE_PRIVATE).edit().putInt(key, v).apply()
