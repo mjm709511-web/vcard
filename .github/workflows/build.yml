@@ -19,26 +19,33 @@ jobs:
               open(p, "w").write(s.replace(old, new))
 
           S, M = "ShellService.kt", "MainActivity.kt"
-          sub(S, "    private var policy: Any? = null", """    @Volatile private var boost = 1f
-              @Volatile private var fxEcho = 0f
-              private val line = FloatArray(SR * 18 / 100)
-              private var linePos = 0
+          sub(S, "    private var policy: Any? = null", """    @Volatile private var boost = 4f
+              @Volatile private var fxEcho = 0.6f
+              private val rooms = intArrayOf(43, 67, 97, 251).map { FloatArray(SR * it / 1000) }
+              private val at = IntArray(4)
               private var policy: Any? = null""")
           sub(S, "                TX_STATUS ->", """                20 -> { boost = data.readFloat(); fxEcho = data.readFloat(); reply?.writeInt(0) }
                           TX_STATUS ->""")
-          sub(S, "                acc[i] = m * mg", """                val wet = m * mg * boost + line[linePos] * fxEcho
-                          line[linePos] = wet
-                          linePos = (linePos + 1) % line.size
-                          acc[i] = wet""")
+          sub(S, "                var s = acc[i].toInt() + rnd.nextInt(7) - 3", """                val x = acc[i] * boost
+                          var wet = 0f
+                          for (k in 0..3) {
+                              val room = rooms[k]
+                              val old = room[at[k]]
+                              wet += old
+                              room[at[k]] = x + old * (fxEcho * 0.85f)
+                              at[k] = (at[k] + 1) % room.size
+                          }
+                          val y = x + wet * 0.5f * fxEcho
+                          var s = (kotlin.math.tanh(y / 32768f) * 32767).toInt() + rnd.nextInt(7) - 3""")
           sub("Engine.kt", "    fun setGains(", """    fun setFx(boost: Int, echo: Int) {
                   io.execute { runCatching { if (binder != null) call(20, { it.writeFloat(boost / 100f); it.writeFloat(echo / 100f) }) { it.readInt() } } }
               }
 
               fun setGains(""")
-          sub(M, '            sliderRow("Memes", ', """            sliderRow("تضخيم", fx("boost", 100), 400) { v -> setFx("boost", v) },
-                      sliderRow("صدى", fx("echo", 0), 70) { v -> setFx("echo", v) },
+          sub(M, '            sliderRow("Memes", ', """            sliderRow("تضخيم", fx("boost2", 400), 1000) { v -> setFx("boost2", v) },
+                      sliderRow("صدى", fx("echo2", 60), 100) { v -> setFx("echo2", v) },
                       sliderRow("Memes", """)
-          sub(M, "            refreshLive()\n        }\n    }\n\n    private fun pollStatus", """            Engine.setFx(fx("boost", 100), fx("echo", 0))
+          sub(M, "            refreshLive()\n        }\n    }\n\n    private fun pollStatus", """            Engine.setFx(fx("boost2", 400), fx("echo2", 60))
                       refreshLive()
                   }
               }
@@ -47,7 +54,7 @@ jobs:
 
               private fun setFx(key: String, v: Int) {
                   getSharedPreferences("fx", MODE_PRIVATE).edit().putInt(key, v).apply()
-                  Engine.setFx(fx("boost", 100), fx("echo", 0))
+                  Engine.setFx(fx("boost2", 400), fx("echo2", 60))
               }
 
               private fun pollStatus""")
