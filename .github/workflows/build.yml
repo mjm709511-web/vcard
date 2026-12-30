@@ -4,11 +4,53 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: 17 }
+      - uses: actions/checkout@v5
+        with: { repository: deptokhan/MemeMic, ref: de50d62f10d1cca618ea0b008226156459245ee2 }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 21 }
       - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: "8.9" }
-      - run: unzip -o vcard.zip && gradle assembleDebug
+      - name: mixer
+        shell: python
+        run: |
+          def sub(f, old, new):
+              p = "app/src/main/kotlin/com/mememic/app/" + f
+              s = open(p).read()
+              assert s.count(old) == 1, old
+              open(p, "w").write(s.replace(old, new))
+
+          S, M = "ShellService.kt", "MainActivity.kt"
+          sub(S, "    private var policy: Any? = null", """    @Volatile private var boost = 1f
+              @Volatile private var fxEcho = 0f
+              private val line = FloatArray(SR * 18 / 100)
+              private var linePos = 0
+              private var policy: Any? = null""")
+          sub(S, "                TX_STATUS ->", """                20 -> { boost = data.readFloat(); fxEcho = data.readFloat(); reply?.writeInt(0) }
+                          TX_STATUS ->""")
+          sub(S, "                acc[i] = m * mg", """                val wet = m * mg * boost + line[linePos] * fxEcho
+                          line[linePos] = wet
+                          linePos = (linePos + 1) % line.size
+                          acc[i] = wet""")
+          sub("Engine.kt", "    fun setGains(", """    fun setFx(boost: Int, echo: Int) {
+                  io.execute { runCatching { if (binder != null) call(20, { it.writeFloat(boost / 100f); it.writeFloat(echo / 100f) }) { it.readInt() } } }
+              }
+
+              fun setGains(""")
+          sub(M, '            sliderRow("Memes", ', """            sliderRow("تضخيم", fx("boost", 100), 400) { v -> setFx("boost", v) },
+                      sliderRow("صدى", fx("echo", 0), 70) { v -> setFx("echo", v) },
+                      sliderRow("Memes", """)
+          sub(M, "            refreshLive()\n        }\n    }\n\n    private fun pollStatus", """            Engine.setFx(fx("boost", 100), fx("echo", 0))
+                      refreshLive()
+                  }
+              }
+
+              private fun fx(key: String, def: Int) = getSharedPreferences("fx", MODE_PRIVATE).getInt(key, def)
+
+              private fun setFx(key: String, v: Int) {
+                  getSharedPreferences("fx", MODE_PRIVATE).edit().putInt(key, v).apply()
+                  Engine.setFx(fx("boost", 100), fx("echo", 0))
+              }
+
+              private fun pollStatus""")
+      - run: ./gradlew assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
         with: { name: apk, path: app/build/outputs/apk/debug/app-debug.apk }
