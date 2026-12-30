@@ -32,6 +32,7 @@ jobs:
               private var hp = 0f
               private var hpx = 0f
               private var hpPrev = 0f
+              private var mp = 0f
 
               private fun setFx(p: FloatArray) {
                   val c = FloatArray(35)
@@ -75,6 +76,11 @@ jobs:
                               x = tap(ph) * w + tap((ph + 0.5f) % 1f) * (1f - w)
                           }
                           wp = (wp + 1) and 4095
+                          if (p[1] > 0f) {
+                              mp += 55f / SR
+                              if (mp >= 1f) mp -= 1f
+                              x += (x * kotlin.math.sin(6.28318f * mp) - x) * p[1]
+                          }
                           for (b in 0..6) {
                               val k = b * 5
                               val y = c[k] * x + z1[b]
@@ -94,7 +100,7 @@ jobs:
                               val sharp = hp + (hp - hpPrev) * crush
                               hpPrev = hp
                               val hard = (sharp * (1f + crush * 3f)).coerceIn(-1f, 1f)
-                              lim += (hard - lim) * crush
+                              lim += (hard - lim) * minOf(crush, 1f)
                           }
                           var s = (lim * 32767).toInt() + rnd.nextInt(7) - 3""")
           sub("Engine.kt", "    fun setGains(", """    fun setFx(p: FloatArray) {
@@ -122,6 +128,7 @@ jobs:
               private fun pushFx() {
                   val p = FloatArray(12)
                   p[0] = fx("boost", 100) / 100f
+                  p[1] = fx("dark", 0) / 100f
                   p[2] = fx("crush", 0) / 100f
                   p[3] = fx("pitch", 100) / 100f
                   p[4] = Math.pow(10.0, (fx("level", 24) - 24) / 20.0).toFloat()
@@ -170,9 +177,9 @@ jobs:
                   return col
               }
 
-              private fun preset(pitch: Int, boost: Int, crush: Int, bands: IntArray) {
+              private fun preset(pitch: Int, boost: Int, crush: Int, bands: IntArray, dark: Int = 0) {
                   val e = getSharedPreferences("eq", MODE_PRIVATE).edit()
-                  e.putInt("pitch", pitch).putInt("boost", boost).putInt("crush", crush).putInt("level", 24)
+                  e.putInt("pitch", pitch).putInt("boost", boost).putInt("crush", crush).putInt("level", 24).putInt("dark", dark)
                   for (b in 0..6) e.putInt("b" + b, bands[b] + 12)
                   e.apply()
                   redraw.forEach { it() }
@@ -190,6 +197,8 @@ jobs:
                   val flat = IntArray(7)
                   val loud = LinearLayout(this)
                   val voices = LinearLayout(this)
+                  val cards = LinearLayout(this)
+                  val rp = LinearLayout(this)
                   fun button(row: LinearLayout, name: String, onTap: () -> Unit) {
                       val t = Ui.label(this, name, 13f, Ui.TEXT, true)
                       t.gravity = Gravity.CENTER
@@ -207,13 +216,23 @@ jobs:
                   button(voices, "طفل") { preset(155, 120, 0, intArrayOf(-8, -4, 0, 1, 2, 3, 1)) }
                   button(voices, "فخم") { preset(85, 130, 0, intArrayOf(4, 5, 1, -1, 1, 2, 0)) }
                   button(voices, "وحش") { preset(70, 150, 20, intArrayOf(6, 6, 2, 0, -2, -3, -4)) }
+                  button(cards, "طمر بي سي") { preset(100, 8000, 200, intArrayOf(-6, -4, 0, 6, 10, 12, 8)) }
+                  button(cards, "كرت فضي") { preset(100, 3000, 130, intArrayOf(-12, -8, -2, 4, 9, 12, 10)) }
+                  button(cards, "كرت أصلي") { preset(100, 1500, 90, intArrayOf(4, 5, 1, 2, 4, 5, 2)) }
+                  button(cards, "ارتجاجي") { preset(75, 8000, 100, intArrayOf(12, 12, 6, 0, 2, 6, 10)) }
+                  button(rp, "صوت ضخم") { preset(70, 180, 15, intArrayOf(8, 7, 3, 0, 1, 1, -2)) }
+                  button(rp, "صوت غامض") { preset(78, 180, 15, intArrayOf(4, 5, 0, -3, 1, 3, -4), 35) }
+                  button(rp, "ضخم مطمر") { preset(72, 3000, 90, intArrayOf(8, 8, 3, 1, 5, 7, 3)) }
                   return card(
                       sectionTitle("Equalizer"),
                       bands.apply { layoutParams = lpMW(12) },
                       loud.apply { layoutParams = lpMW(14) },
                       voices.apply { layoutParams = lpMW(8) },
+                      cards.apply { layoutParams = lpMW(8) },
+                      rp.apply { layoutParams = lpMW(8) },
                       slide("تضخيم", "boost", 100, 8000),
-                      slide("طمر الكارت", "crush", 0, 100)
+                      slide("طمر الكارت", "crush", 0, 200),
+                      slide("غموض", "dark", 0, 100)
                   )
               }
 
