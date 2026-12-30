@@ -19,42 +19,52 @@ jobs:
               open(p, "w").write(s.replace(old, new))
 
           S, M = "ShellService.kt", "MainActivity.kt"
-          sub(S, "    private var policy: Any? = null", """    @Volatile private var boost = 4f
-              @Volatile private var fxEcho = 0.6f
+          sub(S, "    private var policy: Any? = null", """    @Volatile private var boost = 8f
+              @Volatile private var fxEcho = 0.5f
+              @Volatile private var fxCrush = 0.7f
+              private var env = 0f
+              private var prev = 0f
               private val rooms = intArrayOf(43, 67, 97, 251).map { FloatArray(SR * it / 1000) }
               private val at = IntArray(4)
               private var policy: Any? = null""")
-          sub(S, "                TX_STATUS ->", """                20 -> { boost = data.readFloat(); fxEcho = data.readFloat(); reply?.writeInt(0) }
+          sub(S, "                TX_STATUS ->", """                20 -> { boost = data.readFloat(); fxEcho = data.readFloat(); fxCrush = data.readFloat(); reply?.writeInt(0) }
                           TX_STATUS ->""")
-          sub(S, "                var s = acc[i].toInt() + rnd.nextInt(7) - 3", """                val x = acc[i] * boost
+          sub(S, "                var s = acc[i].toInt() + rnd.nextInt(7) - 3", """                env = maxOf(kotlin.math.abs(acc[i].toFloat()), env * 0.999f)
+                          val x = if (env < 300f) 0f else acc[i] * boost
+                          val sharp = x - prev * 0.9f * fxCrush
+                          prev = x
                           var wet = 0f
                           for (k in 0..3) {
                               val room = rooms[k]
                               val old = room[at[k]]
                               wet += old
-                              room[at[k]] = x + old * (fxEcho * 0.85f)
+                              room[at[k]] = (sharp + old * (fxEcho * 0.85f)).coerceIn(-65536f, 65536f)
                               at[k] = (at[k] + 1) % room.size
                           }
-                          val y = x + wet * 0.5f * fxEcho
-                          var s = (kotlin.math.tanh(y / 32768f) * 32767).toInt() + rnd.nextInt(7) - 3""")
-          sub("Engine.kt", "    fun setGains(", """    fun setFx(boost: Int, echo: Int) {
-                  io.execute { runCatching { if (binder != null) call(20, { it.writeFloat(boost / 100f); it.writeFloat(echo / 100f) }) { it.readInt() } } }
+                          val z = (sharp + wet * 0.5f * fxEcho) / 32768f * (1f + fxCrush * 80f)
+                          val out = if (fxCrush > 0f) z.coerceIn(-1f, 1f) else kotlin.math.tanh(z)
+                          var s = (out * 32767).toInt() + rnd.nextInt(7) - 3""")
+          sub("Engine.kt", "    fun setGains(", """    fun setFx(boost: Int, echo: Int, crush: Int) {
+                  io.execute { runCatching { if (binder != null) call(20, { it.writeFloat(boost / 100f); it.writeFloat(echo / 100f); it.writeFloat(crush / 100f) }) { it.readInt() } } }
               }
 
               fun setGains(""")
-          sub(M, '            sliderRow("Memes", ', """            sliderRow("تضخيم", fx("boost2", 400), 1000) { v -> setFx("boost2", v) },
-                      sliderRow("صدى", fx("echo2", 60), 100) { v -> setFx("echo2", v) },
+          sub(M, '            sliderRow("Memes", ', """            sliderRow("تضخيم", fx("boost3", 800), 8000) { v -> setFx("boost3", v) },
+                      sliderRow("طمر", fx("crush", 70), 100) { v -> setFx("crush", v) },
+                      sliderRow("صدى", fx("echo3", 50), 100) { v -> setFx("echo3", v) },
                       sliderRow("Memes", """)
-          sub(M, "            refreshLive()\n        }\n    }\n\n    private fun pollStatus", """            Engine.setFx(fx("boost2", 400), fx("echo2", 60))
+          sub(M, "            refreshLive()\n        }\n    }\n\n    private fun pollStatus", """            pushFx()
                       refreshLive()
                   }
               }
 
               private fun fx(key: String, def: Int) = getSharedPreferences("fx", MODE_PRIVATE).getInt(key, def)
 
+              private fun pushFx() = Engine.setFx(fx("boost3", 800), fx("echo3", 50), fx("crush", 70))
+
               private fun setFx(key: String, v: Int) {
                   getSharedPreferences("fx", MODE_PRIVATE).edit().putInt(key, v).apply()
-                  Engine.setFx(fx("boost2", 400), fx("echo2", 60))
+                  pushFx()
               }
 
               private fun pollStatus""")
