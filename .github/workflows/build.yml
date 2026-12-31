@@ -1,0 +1,20 @@
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with: { repository: deptokhan/MemeMic, ref: de50d62f10d1cca618ea0b008226156459245ee2 }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 21 }
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/checkout@v5
+        with: { path: me }
+      - name: mixer
+        shell: python
+        run: |
+          exec("".join(open("me/part%d.py" % i, encoding="utf-8").read() for i in (1, 2, 3)))
+      - run: ./gradlew assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with: { name: apk, path: app/build/outputs/apk/debug/app-debug.apk }
