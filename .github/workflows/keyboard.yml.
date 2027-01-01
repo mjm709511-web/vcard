@@ -1,0 +1,182 @@
+name: keyboard
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.9" }
+      - name: files
+        run: |
+          mkdir -p app/src/main/kotlin/com/tastir/kb app/src/main/res/xml
+          cat > settings.gradle.kts <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include(":app")
+          EOF
+          cat > build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "8.7.3" apply false
+              id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+          }
+          EOF
+          cat > app/build.gradle.kts <<'EOF'
+          plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
+          android {
+              namespace = "com.tastir.kb"
+              compileSdk = 35
+              defaultConfig { applicationId = "com.tastir.kb"; minSdk = 26; targetSdk = 35; versionCode = 1; versionName = "1.0" }
+              compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <application android:label="كيبورد تسطير" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+              <activity android:name=".Main" android:exported="true" android:windowSoftInputMode="adjustResize">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+              <service android:name=".Keys" android:exported="true" android:permission="android.permission.BIND_INPUT_METHOD">
+                <intent-filter><action android:name="android.view.InputMethod"/></intent-filter>
+                <meta-data android:name="android.view.im" android:resource="@xml/method"/>
+              </service>
+              <service android:name=".Sender" android:exported="true" android:label="إرسال كيبورد تسطير" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
+                <meta-data android:name="android.accessibilityservice" android:resource="@xml/sender"/>
+              </service>
+            </application>
+          </manifest>
+          EOF
+          cat > app/src/main/res/xml/method.xml <<'EOF'
+          <input-method xmlns:android="http://schemas.android.com/apk/res/android"/>
+          EOF
+          cat > app/src/main/res/xml/sender.xml <<'EOF'
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeWindowStateChanged"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:packageNames="com.discord"
+              android:canRetrieveWindowContent="true"/>
+          EOF
+          cat > app/src/main/kotlin/com/tastir/kb/Sender.kt <<'EOF'
+          package com.tastir.kb
+
+          import android.accessibilityservice.AccessibilityService
+          import android.view.accessibility.AccessibilityEvent
+          import android.view.accessibility.AccessibilityNodeInfo
+
+          class Sender : AccessibilityService() {
+              companion object { var live: Sender? = null }
+              override fun onServiceConnected() { live = this }
+              override fun onDestroy() { live = null; super.onDestroy() }
+              override fun onAccessibilityEvent(e: AccessibilityEvent?) {}
+              override fun onInterrupt() {}
+
+              fun send(): Boolean {
+                  val root = rootInActiveWindow ?: return false
+                  if (root.packageName != "com.discord") return false
+                  return press(root)
+              }
+
+              private fun press(n: AccessibilityNodeInfo): Boolean {
+                  val d = n.contentDescription?.toString()?.trim()?.lowercase()
+                  if (n.isClickable && (d == "send" || d == "send message" || d == "إرسال" || d == "إرسال رسالة"))
+                      return n.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                  for (i in 0 until n.childCount) if (press(n.getChild(i) ?: continue)) return true
+                  return false
+              }
+          }
+          EOF
+          cat > app/src/main/kotlin/com/tastir/kb/App.kt <<'EOF'
+          package com.tastir.kb
+
+          import android.app.Activity
+          import android.content.Intent
+          import android.inputmethodservice.InputMethodService
+          import android.os.Bundle
+          import android.provider.Settings
+          import android.view.Gravity
+          import android.view.View
+          import android.view.inputmethod.EditorInfo
+          import android.view.inputmethod.InputMethodManager
+          import android.widget.*
+
+          class Main : Activity() {
+              override fun onCreate(b: Bundle?) {
+                  super.onCreate(b)
+                  val prefs = getSharedPreferences("kb", MODE_PRIVATE)
+                  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 64, 32, 32); fitsSystemWindows = true }
+                  val box = EditText(this).apply {
+                      hint = "اكتب كلامك، كل سطر لحاله"
+                      gravity = Gravity.TOP
+                      setText(prefs.getString("words", ""))
+                  }
+                  fun button(t: String, f: () -> Unit) = root.addView(Button(this).apply { text = t; setOnClickListener { f() } })
+                  button("حفظ") {
+                      prefs.edit().putString("words", box.text.toString()).apply()
+                      Toast.makeText(this, "تم الحفظ", Toast.LENGTH_SHORT).show()
+                  }
+                  button("١. فعّل الكيبورد") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
+                  button("فعّل الإرسال التلقائي (إمكانية الوصول)") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                  button("٢. اختار الكيبورد") { (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker() }
+                  root.addView(box, LinearLayout.LayoutParams(-1, 0, 1f))
+                  setContentView(root)
+              }
+          }
+
+          class Keys : InputMethodService() {
+              private var at = 0
+              private var lastTap = 0L
+
+              override fun onCreateInputView(): View = build()
+
+              override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
+                  super.onStartInputView(info, restarting)
+                  setInputView(build())
+              }
+
+              private fun build(): View {
+                  val words = getSharedPreferences("kb", MODE_PRIVATE).getString("words", "")!!.lines().filter { it.isNotBlank() }
+                  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(16, 16, 16, 48); setBackgroundColor(0xFF1E0A16.toInt()) }
+                  fun button(t: String, f: () -> Unit) = Button(this).apply { text = t; isAllCaps = false; setOnClickListener { f() } }
+                  val word = button("") {}
+                  word.textSize = 20f
+                  fun show() {
+                      at = if (words.isEmpty()) 0 else Math.floorMod(at, words.size)
+                      word.text = words.getOrNull(at) ?: "افتح التطبيق وأضف كلامك"
+                  }
+                  word.setOnClickListener {
+                      val ic = currentInputConnection
+                      val text = words.getOrNull(at)
+                      val now = android.os.SystemClock.uptimeMillis()
+                      if (ic != null && text != null && now - lastTap > 700) {
+                          lastTap = now
+                          ic.commitText(text, 1)
+                          val action = (currentInputEditorInfo?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION
+                          if (currentInputEditorInfo?.packageName == "com.discord") {
+                              word.postDelayed({
+                                  if (Sender.live?.send() != true)
+                                      Toast.makeText(this, "ما انرسلت: فعّل الإرسال التلقائي أو اضغط إرسال", Toast.LENGTH_SHORT).show()
+                              }, 200)
+                          } else if (action == EditorInfo.IME_ACTION_SEND) ic.performEditorAction(action)
+                      }
+                  }
+                  root.addView(word, LinearLayout.LayoutParams(-1, 260))
+                  val row = LinearLayout(this)
+                  fun add(t: String, f: () -> Unit) = row.addView(button(t, f), LinearLayout.LayoutParams(0, -2, 1f))
+                  add("السابق") { at--; show() }
+                  add("التالي") { at++; show() }
+                  add("⌨") { (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker() }
+                  root.addView(row)
+                  show()
+                  return root
+              }
+          }
+          EOF
+      - run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with: { name: keyboard-apk, path: app/build/outputs/apk/debug/app-debug.apk }
