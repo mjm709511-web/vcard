@@ -130,7 +130,7 @@ jobs:
 
           class Keys : InputMethodService() {
               private var at = 0
-              private var lastTap = 0L
+              private var busy = false
 
               override fun onCreateInputView(): View = build()
 
@@ -141,7 +141,7 @@ jobs:
 
               private fun build(): View {
                   val words = getSharedPreferences("kb", MODE_PRIVATE).getString("words", "")!!.lines().filter { it.isNotBlank() }
-                  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(16, 16, 16, 48); setBackgroundColor(0xFF1E0A16.toInt()) }
+                  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(16, 16, 16, 180); setBackgroundColor(0xFF1E0A16.toInt()) }
                   fun button(t: String, f: () -> Unit) = Button(this).apply { text = t; isAllCaps = false; setOnClickListener { f() } }
                   val word = button("") {}
                   word.textSize = 20f
@@ -149,20 +149,27 @@ jobs:
                       at = if (words.isEmpty()) 0 else Math.floorMod(at, words.size)
                       word.text = words.getOrNull(at) ?: "افتح التطبيق وأضف كلامك"
                   }
+                  fun next() { busy = false }
+                  fun push(tries: Int) {
+                      if (Sender.live?.send() == true) next()
+                      else if (tries > 0) word.postDelayed({ push(tries - 1) }, 20)
+                      else {
+                          busy = false
+                          Toast.makeText(this, "ما انرسلت: تأكد من تفعيل الإرسال", Toast.LENGTH_SHORT).show()
+                      }
+                  }
                   word.setOnClickListener {
                       val ic = currentInputConnection
                       val text = words.getOrNull(at)
-                      val now = android.os.SystemClock.uptimeMillis()
-                      if (ic != null && text != null && now - lastTap > 700) {
-                          lastTap = now
+                      if (!busy && ic != null && text != null) {
+                          busy = true
                           ic.commitText(text, 1)
-                          val action = (currentInputEditorInfo?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION
-                          if (currentInputEditorInfo?.packageName == "com.discord") {
-                              word.postDelayed({
-                                  if (Sender.live?.send() != true)
-                                      Toast.makeText(this, "ما انرسلت: فعّل الإرسال التلقائي أو اضغط إرسال", Toast.LENGTH_SHORT).show()
-                              }, 200)
-                          } else if (action == EditorInfo.IME_ACTION_SEND) ic.performEditorAction(action)
+                          if (currentInputEditorInfo?.packageName == "com.discord") push(40)
+                          else {
+                              val action = (currentInputEditorInfo?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION
+                              if (action == EditorInfo.IME_ACTION_SEND) ic.performEditorAction(action)
+                              next()
+                          }
                       }
                   }
                   root.addView(word, LinearLayout.LayoutParams(-1, 260))
